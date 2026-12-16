@@ -1,9 +1,9 @@
 """
 OCI Always Free A1 "sniper".
 
-Keeps trying to launch a VM.Standard.A1.Flex instance until Oracle has capacity,
-then emails you the details. Designed to run from GitHub Actions on a cron, but
-works the same on any Linux box.
+Keeps trying to launch a VM.Standard.A1.Flex instance (2 OCPU / 12 GB only)
+until Oracle has capacity, then emails you the details. Designed to run from
+GitHub Actions on a cron, but works the same on any Linux box.
 
 SAFE FOR PUBLIC REPOS: GitHub Actions logs of a public repo are public, so this
 script never prints OCIDs, IPs, emails or names of your resources. Everything
@@ -79,21 +79,6 @@ def env(name, default=None, required=False):
     return value
 
 
-def parse_shapes(raw):
-    """'2:12,1:6' -> [(2.0, 12.0), (1.0, 6.0)]"""
-    shapes = []
-    try:
-        for part in raw.split(","):
-            if part.strip():
-                ocpus, mem = part.strip().split(":")
-                shapes.append((float(ocpus), float(mem)))
-    except ValueError:
-        fail("SHAPE_CONFIGS must look like '2:12,1:6'")
-    if not shapes:
-        fail("SHAPE_CONFIGS is empty")
-    return shapes
-
-
 TENANCY = env("OCI_TENANCY_OCID", required=True)
 OCI_CONFIG = {
     "user": env("OCI_USER_OCID", required=True),
@@ -116,8 +101,8 @@ IMAGE_OCID = env("OCI_IMAGE_OCID")                    # auto-detected if empty
 AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN")  # auto-detected if empty
 
 SHAPE = env("SHAPE", "VM.Standard.A1.Flex")
-# Tried in order on every attempt: biggest free size first, then smaller ones.
-SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12,1:6"))
+# Fixed strictly to 2 OCPU / 12 GB RAM (no fallback to 1 OCPU / 6 GB).
+SHAPE_CONFIGS = [(2.0, 12.0)]
 # Fixed shapes (e.g. VM.Standard.E2.1.Micro) take no size; try them once per attempt.
 IS_FLEX = SHAPE.endswith(".Flex")
 if not IS_FLEX:
@@ -127,7 +112,7 @@ DISPLAY_NAME = env("DISPLAY_NAME", "server")
 OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
-RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
+RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "65"))
 RUN_MINUTES = float(env("RUN_MINUTES", "25"))  # how long one run keeps trying
 
 SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
@@ -318,20 +303,18 @@ def run():
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
                     log(f"#{attempt} {size}: out of capacity")
-                    time.sleep(65)
                     continue
                 if err.status == 429:
                     log(f"#{attempt} rate limited (429) - backing off")
                     wait = RETRY_INTERVAL * 3
                     break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
-                    # Quota partly used elsewhere? A smaller size may still fit.
                     log(f"#{attempt} {size}: service limit exceeded")
                     limit_hits += 1
                     if limit_hits == len(SHAPE_CONFIGS):
                         send_email(
                             "OCI sniper stopped: limit exceeded",
-                            f"Every size was refused with a limit error:\n{err.message}\n\n"
+                            f"Size ({size}) was refused with a limit error:\n{err.message}\n\n"
                             "You probably already use your free A1 quota on another instance.",
                         )
                         set_github_output("done", "true")
