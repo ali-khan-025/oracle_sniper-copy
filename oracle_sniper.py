@@ -24,7 +24,7 @@ import oci
 IN_GITHUB = os.environ.get("GITHUB_ACTIONS") == "true"
 
 # --------------------------------------------------------------------------- #
-# Redaction - nothing identifying may reach the (public) log
+# Redaction - nothing identifying may reach the (public) log  ---
 # --------------------------------------------------------------------------- #
 
 _REDACT_PATTERNS = [
